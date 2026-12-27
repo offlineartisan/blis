@@ -1,7 +1,7 @@
 # Target Sheet: `flame/blis`
 
 - **Repository:** `https://github.com/flame/blis` (base branch: `master`, HEAD: `1906115`)
-- **Local checkout:** `/home/offlineartisan/code/rattle-scratchpad/blis`
+- **Local checkout:** `<repo>`
 - **License:** `BSD-3-Clause` (root `LICENSE` and target file headers in `ref_kernels/1/bli_dotv_ref.c`, `kernels/zen/1/bli_dotv_zen_int.c`, `kernels/zen/bli_kernels_zen.h`)
 - **AI policy:** Checked `CONTRIBUTING.md` (no AI ban; no CLA/DCO requirement)
 - **Open PR overlap:** Checked open PRs (no open PR implements x86-64 AVX2+FMA `cdotv`/`zdotv` kernels in `kernels/zen/1/`)
