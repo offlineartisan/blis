@@ -1,0 +1,33 @@
+-- SPDX-License-Identifier: BSD-3-Clause
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.blis_base.crate.given use cdotv_seq_base-given, zdotv_seq_base-given
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub cdotv_seq_base {𝓁} : cdotv_seq_base-given {𝓁, _}
+cdotv_seq_base = record {
+  cdotv_loop = λ now.
+    (now.i ≤ now.args.n)
+    × (length now.args.xr.now ≡ length now.args.xr.now)
+    × (now.args.n ≤ length now.args.xr.now)
+    × (now.args.n ≤ length now.args.xi.now)
+    × (now.args.n ≤ length now.args.yr.now)
+    × (now.args.n ≤ length now.args.yi.now)
+    × (2 ≤ length now.args.out.old);
+  cdotv_loop-measure = λ now. now.args.n - now.i;
+}
+
+abbrev pub zdotv_seq_base {𝓁} : zdotv_seq_base-given {𝓁, _}
+zdotv_seq_base = record {
+  zdotv_loop = λ now.
+    (now.i ≤ now.args.n)
+    × (now.args.n ≤ length now.args.xr.now)
+    × (now.args.n ≤ length now.args.xi.now)
+    × (now.args.n ≤ length now.args.yr.now)
+    × (now.args.n ≤ length now.args.yi.now)
+    × (2 ≤ length now.args.out.old);
+  zdotv_loop-measure = λ now. now.args.n - now.i;
+}

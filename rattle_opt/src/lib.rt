@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exporting proved `blis_base` and `blis_opt` kernels with zero `unsafe`.
+//!
+//! `#[unsafe(no_mangle)]` is an attribute required for C symbol export, not an unsafe block.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn blis_rattle_cdotv_base(
+    xr: &[f32],
+    xi: &[f32],
+    yr: &[f32],
+    yi: &[f32],
+    n: usize,
+    conjx: bool,
+    conjy: bool,
+    out: &mut [f32],
+) -> i32 {
+    if n > xr.len() || n > xi.len() || n > yr.len() || n > yi.len() || out.len() < 2 {
+        return -1;
+    }
+    blis_base::cdotv_seq_base(xr, xi, yr, yi, n, conjx, conjy, out);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn blis_rattle_cdotv_opt(
+    xr: &[f32],
+    xi: &[f32],
+    yr: &[f32],
+    yi: &[f32],
+    n: usize,
+    conjx: bool,
+    conjy: bool,
+    out: &mut [f32],
+) -> i32 {
+    if n > xr.len() || n > xi.len() || n > yr.len() || n > yi.len() || out.len() < 2 {
+        return -1;
+    }
+    blis_opt::cdotv_avx2_opt(xr, xi, yr, yi, n, conjx, conjy, out);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn blis_rattle_zdotv_base(
+    xr: &[f64],
+    xi: &[f64],
+    yr: &[f64],
+    yi: &[f64],
+    n: usize,
+    conjx: bool,
+    conjy: bool,
+    out: &mut [f64],
+) -> i32 {
+    if n > xr.len() || n > xi.len() || n > yr.len() || n > yi.len() || out.len() < 2 {
+        return -1;
+    }
+    blis_base::zdotv_seq_base(xr, xi, yr, yi, n, conjx, conjy, out);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn blis_rattle_zdotv_opt(
+    xr: &[f64],
+    xi: &[f64],
+    yr: &[f64],
+    yi: &[f64],
+    n: usize,
+    conjx: bool,
+    conjy: bool,
+    out: &mut [f64],
+) -> i32 {
+    if n > xr.len() || n > xi.len() || n > yr.len() || n > yi.len() || out.len() < 2 {
+        return -1;
+    }
+    blis_opt::zdotv_avx2_opt(xr, xi, yr, yi, n, conjx, conjy, out);
+    0
+}

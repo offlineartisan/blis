@@ -1,0 +1,5 @@
+-- SPDX-License-Identifier: BSD-3-Clause
+-- Re-export shared specs from @rattle_dsp_proofs//dsp_core (zero duplicates).
+pub from Rattle.dsp_core.specs use
+    clane_f32, clane_f64, cmac_fma32, cmac_fma64, cmac_q_im, cmac_q_re,
+    dot_4way_q, dot_seq_q, dot8_q, lane_f32, lane_f64, zero32, zero64

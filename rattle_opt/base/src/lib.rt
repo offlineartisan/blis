@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#![targets("x86_64-linux")]
+#![total]
+
+//! Baseline scalar complex dot-product kernels (`cdotv`, `zdotv`) modeling
+//! BLIS `ref_kernels/1/bli_dotv_ref.c`, reusing `@rattle_dsp_proofs//dsp_core`.
+
+use dsp_core::{cmac_fma32, cmac_fma64, neg32, neg64};
+
+ghost { from RattleIeee.Float use canonicalize, neg };
+
+/// Sequential complex single-precision dot product (`BLIS_SCOMPLEX`),
+/// matching the conjugation toggle logic of `bli_dotv_ref.c`.
+#[inline(never)]
+pub fn cdotv_seq_base(
+    xr: &[f32],
+    xi: &[f32],
+    yr: &[f32],
+    yi: &[f32],
+    n: usize,
+    conjx: bool,
+    conjy: bool,
+    out: &mut [f32],
+)
+    requires {
+        (n ≤ length xr.now)
+        × (n ≤ length xi.now)
+        × (n ≤ length yr.now)
+        × (n ≤ length yi.now)
+        × (2 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    if n == 0 {
+        out[0] = 0.0_f32;
+        out[1] = 0.0_f32;
+        return;
+    }
+
+    let conjx_use = if conjy { !conjx } else { conjx };
+    let mut acc_r: f32 = 0.0_f32;
+    let mut acc_i: f32 = 0.0_f32;
+    let mut i: usize = 0;
+
+    'cdotv_loop: while i < n {
+        let xi_eff = if conjx_use { neg32(xi[i]) } else { xi[i] };
+        let (nr, ni) = cmac_fma32(acc_r, acc_i, xr[i], xi_eff, yr[i], yi[i]);
+        acc_r = nr;
+        acc_i = ni;
+        i += 1;
+    }
+
+    if conjy {
+        acc_i = neg32(acc_i);
+    }
+
+    out[0] = acc_r;
+    out[1] = acc_i;
+}
+
+/// Sequential complex double-precision dot product (`BLIS_DCOMPLEX`),
+/// matching the conjugation toggle logic of `bli_dotv_ref.c`.
+#[inline(never)]
+pub fn zdotv_seq_base(
+    xr: &[f64],
+    xi: &[f64],
+    yr: &[f64],
+    yi: &[f64],
+    n: usize,
+    conjx: bool,
+    conjy: bool,
+    out: &mut [f64],
+)
+    requires {
+        (n ≤ length xr.now)
+        × (n ≤ length xi.now)
+        × (n ≤ length yr.now)
+        × (n ≤ length yi.now)
+        × (2 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    if n == 0 {
+        out[0] = 0.0_f64;
+        out[1] = 0.0_f64;
+        return;
+    }
+
+    let conjx_use = if conjy { !conjx } else { conjx };
+    let mut acc_r: f64 = 0.0_f64;
+    let mut acc_i: f64 = 0.0_f64;
+    let mut i: usize = 0;
+
+    'zdotv_loop: while i < n {
+        let xi_eff = if conjx_use { neg64(xi[i]) } else { xi[i] };
+        let (nr, ni) = cmac_fma64(acc_r, acc_i, xr[i], xi_eff, yr[i], yi[i]);
+        acc_r = nr;
+        acc_i = ni;
+        i += 1;
+    }
+
+    if conjy {
+        acc_i = neg64(acc_i);
+    }
+
+    out[0] = acc_r;
+    out[1] = acc_i;
+}
+
+/// Single scalar FMA complex multiply-accumulate step (binary32), exposing
+/// `dsp_core::cmac_fma32` with its exact 0-ULP contract.
+#[inline(always)]
+pub fn cdotv_step_base(
+    acc_r: f32,
+    acc_i: f32,
+    xr: f32,
+    xi: f32,
+    yr: f32,
+    yi: f32,
+) -> (f32, f32)
+    ensures { (canonicalize result.0, canonicalize result.1) ≡ specs.cmac_fma32 acc_r acc_i xr xi yr yi }
+{
+    cmac_fma32(acc_r, acc_i, xr, xi, yr, yi)
+}
+
+/// Single scalar FMA complex multiply-accumulate step (binary64), exposing
+/// `dsp_core::cmac_fma64` with its exact 0-ULP contract.
+#[inline(always)]
+pub fn zdotv_step_base(
+    acc_r: f64,
+    acc_i: f64,
+    xr: f64,
+    xi: f64,
+    yr: f64,
+    yi: f64,
+) -> (f64, f64)
+    ensures { (canonicalize result.0, canonicalize result.1) ≡ specs.cmac_fma64 acc_r acc_i xr xi yr yi }
+{
+    cmac_fma64(acc_r, acc_i, xr, xi, yr, yi)
+}
+
+#[test]
+fn test_blis_base_cdotv_zdotv()
+    panics_only_if { ⊤ }
+{
+    // x = [(1+2i), (3-1i)], y = [(4-1i), (2+5i)]
+    // term0: (1+2i)*(4-1i) = (4+2) + (-1+8)i = 6 + 7i
+    // term1: (3-1i)*(2+5i) = (6+5) + (15-2)i = 11 + 13i
+    // sum(no,no) = 17 + 20i
+    // conj(x)*y: (1-2i)*(4-1i) = 2 - 9i; (3+1i)*(2+5i) = 1 + 17i -> 3 + 8i
+    // x*conj(y): (1+2i)*(4+1i) = 2 + 9i; (3-1i)*(2-5i) = 1 - 17i -> 3 - 8i
+    // conj(x)*conj(y): conj(17+20i) = 17 - 20i
+    let xr: [f32; 2] = [1.0, 3.0];
+    let xi: [f32; 2] = [2.0, -1.0];
+    let yr: [f32; 2] = [4.0, 2.0];
+    let yi: [f32; 2] = [-1.0, 5.0];
+    let mut out = [0.0_f32; 2];
+
+    cdotv_seq_base(&xr, &xi, &yr, &yi, 0, false, false, &mut out);
+    assert_eq!(out[0], 0.0);
+    assert_eq!(out[1], 0.0);
+
+    cdotv_seq_base(&xr, &xi, &yr, &yi, 2, false, false, &mut out);
+    assert_eq!(out[0], 17.0);
+    assert_eq!(out[1], 20.0);
+
+    cdotv_seq_base(&xr, &xi, &yr, &yi, 2, true, false, &mut out);
+    assert_eq!(out[0], 3.0);
+    assert_eq!(out[1], 8.0);
+
+    cdotv_seq_base(&xr, &xi, &yr, &yi, 2, false, true, &mut out);
+    assert_eq!(out[0], 3.0);
+    assert_eq!(out[1], -8.0);
+
+    cdotv_seq_base(&xr, &xi, &yr, &yi, 2, true, true, &mut out);
+    assert_eq!(out[0], 17.0);
+    assert_eq!(out[1], -20.0);
+
+    let dxr: [f64; 2] = [1.0, 3.0];
+    let dxi: [f64; 2] = [2.0, -1.0];
+    let dyr: [f64; 2] = [4.0, 2.0];
+    let dyi: [f64; 2] = [-1.0, 5.0];
+    let mut dout = [0.0_f64; 2];
+
+    zdotv_seq_base(&dxr, &dxi, &dyr, &dyi, 2, false, false, &mut dout);
+    assert_eq!(dout[0], 17.0);
+    assert_eq!(dout[1], 20.0);
+
+    zdotv_seq_base(&dxr, &dxi, &dyr, &dyi, 2, false, true, &mut dout);
+    assert_eq!(dout[0], 3.0);
+    assert_eq!(dout[1], -8.0);
+}

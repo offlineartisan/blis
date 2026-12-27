@@ -1,0 +1,47 @@
+-- SPDX-License-Identifier: BSD-3-Clause
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.blis_opt.crate.given use cdotv_avx2_opt-given, zdotv_avx2_opt-given
+from native.List use length
+
+abbrev pub cdotv_avx2_opt {𝓁} : cdotv_avx2_opt-given {𝓁, _}
+cdotv_avx2_opt = record {
+  vec_loop = λ now.
+    (now.i ≤ now.args.n)
+    × (now.args.n ≤ length now.args.xr.now)
+    × (now.args.n ≤ length now.args.xi.now)
+    × (now.args.n ≤ length now.args.yr.now)
+    × (now.args.n ≤ length now.args.yi.now)
+    × (2 ≤ length now.args.out.old);
+  vec_loop-measure = λ now. now.args.n - now.i;
+  tail_loop = λ now.
+    (now.i ≤ now.args.n)
+    × (now.args.n ≤ length now.args.xr.now)
+    × (now.args.n ≤ length now.args.xi.now)
+    × (now.args.n ≤ length now.args.yr.now)
+    × (now.args.n ≤ length now.args.yi.now)
+    × (2 ≤ length now.args.out.old);
+  tail_loop-measure = λ now. now.args.n - now.i;
+}
+
+abbrev pub zdotv_avx2_opt {𝓁} : zdotv_avx2_opt-given {𝓁, _}
+zdotv_avx2_opt = record {
+  vec_loop = λ now.
+    (now.i ≤ now.args.n)
+    × (now.args.n ≤ length now.args.xr.now)
+    × (now.args.n ≤ length now.args.xi.now)
+    × (now.args.n ≤ length now.args.yr.now)
+    × (now.args.n ≤ length now.args.yi.now)
+    × (2 ≤ length now.args.out.old);
+  vec_loop-measure = λ now. now.args.n - now.i;
+  tail_loop = λ now.
+    (now.i ≤ now.args.n)
+    × (now.args.n ≤ length now.args.xr.now)
+    × (now.args.n ≤ length now.args.xi.now)
+    × (now.args.n ≤ length now.args.yr.now)
+    × (now.args.n ≤ length now.args.yi.now)
+    × (2 ≤ length now.args.out.old);
+  tail_loop-measure = λ now. now.args.n - now.i;
+}

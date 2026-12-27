@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#![targets("x86_64-linux")]
+#![total]
+
+//! SIMD AVX2+FMA complex dot-product kernels (`cdotv`, `zdotv`) reusing
+//! `@rattle_dsp_proofs//dsp_core` with exact 0-ULP lane contracts matching
+//! `blis_base::cdotv_step_base` / `blis_base::zdotv_step_base`, plus ℚ-algebra
+//! multi-accumulator equivalence and conjugation-toggle theorems in `specs/Lib.antt`.
+
+use core::simd::prelude::*;
+use dsp_core::{add32, add64, cmac_fma32, cmac_fma64, cmac_fma_f32x8, cmac_fma_f64x4, load_f32x8, load_f64x4, neg32, neg64};
+
+/// Exact 0-ULP 8-lane binary32 complex multiply-accumulate step: every lane
+/// equals `dsp_core::cmac_fma32`.
+#[inline(always)]
+pub fn cdotv_step_f32x8(
+    acc_r: f32x8,
+    acc_i: f32x8,
+    xr: f32x8,
+    xi: f32x8,
+    yr: f32x8,
+    yi: f32x8,
+) -> (f32x8, f32x8)
+    ensures {
+        (l : ℕ) → l < 8 →
+            (specs.clane_f32 result.0 l, specs.clane_f32 result.1 l)
+            ≡ specs.cmac_fma32
+                (specs.lane_f32 acc_r l) (specs.lane_f32 acc_i l)
+                (specs.lane_f32 xr l) (specs.lane_f32 xi l)
+                (specs.lane_f32 yr l) (specs.lane_f32 yi l)
+    }
+{
+    cmac_fma_f32x8(acc_r, acc_i, xr, xi, yr, yi)
+}
+
+/// Exact 0-ULP 4-lane binary64 complex multiply-accumulate step: every lane
+/// equals `dsp_core::cmac_fma64`.
+#[inline(always)]
+pub fn zdotv_step_f64x4(
+    acc_r: f64x4,
+    acc_i: f64x4,
+    xr: f64x4,
+    xi: f64x4,
+    yr: f64x4,
+    yi: f64x4,
+) -> (f64x4, f64x4)
+    ensures {
+        (l : ℕ) → l < 4 →
+            (specs.clane_f64 result.0 l, specs.clane_f64 result.1 l)
+            ≡ specs.cmac_fma64
+                (specs.lane_f64 acc_r l) (specs.lane_f64 acc_i l)
+                (specs.lane_f64 xr l) (specs.lane_f64 xi l)
+                (specs.lane_f64 yr l) (specs.lane_f64 yi l)
+    }
+{
+    cmac_fma_f64x4(acc_r, acc_i, xr, xi, yr, yi)
+}
+
+/// 8-lane AVX2+FMA complex single-precision dot product with scalar FMA tail
+/// and BLIS conjugation toggle (`conjy` toggles `conjx` and conjugates result).
+#[inline(never)]
+pub fn cdotv_avx2_opt(
+    xr: &[f32],
+    xi: &[f32],
+    yr: &[f32],
+    yi: &[f32],
+    n: usize,
+    conjx: bool,
+    conjy: bool,
+    out: &mut [f32],
+)
+    requires {
+        (n ≤ length xr.now)
+        × (n ≤ length xi.now)
+        × (n ≤ length yr.now)
+        × (n ≤ length yi.now)
+        × (2 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    if n == 0 {
+        out[0] = 0.0_f32;
+        out[1] = 0.0_f32;
+        return;
+    }
+
+    let conjx_use = if conjy { !conjx } else { conjx };
+    let mut acc_rv = f32x8::splat(0.0_f32);
+    let mut acc_iv = f32x8::splat(0.0_f32);
+    let mut i: usize = 0;
+
+    'vec_loop: while i + 8 <= n {
+        let xrv = load_f32x8(xr, i);
+        let xiv_raw = load_f32x8(xi, i);
+        let xiv = if conjx_use { -xiv_raw } else { xiv_raw };
+        let yrv = load_f32x8(yr, i);
+        let yiv = load_f32x8(yi, i);
+        let (nr, ni) = cmac_fma_f32x8(acc_rv, acc_iv, xrv, xiv, yrv, yiv);
+        acc_rv = nr;
+        acc_iv = ni;
+        i += 8;
+    }
+
+    let ar = acc_rv.to_array();
+    let ai = acc_iv.to_array();
+    let mut acc_r: f32 = add32(
+        add32(add32(ar[0], ar[1]), add32(ar[2], ar[3])),
+        add32(add32(ar[4], ar[5]), add32(ar[6], ar[7])),
+    );
+    let mut acc_i: f32 = add32(
+        add32(add32(ai[0], ai[1]), add32(ai[2], ai[3])),
+        add32(add32(ai[4], ai[5]), add32(ai[6], ai[7])),
+    );
+
+    'tail_loop: while i < n {
+        let xi_eff = if conjx_use { neg32(xi[i]) } else { xi[i] };
+        let (nr, ni) = cmac_fma32(acc_r, acc_i, xr[i], xi_eff, yr[i], yi[i]);
+        acc_r = nr;
+        acc_i = ni;
+        i += 1;
+    }
+
+    if conjy {
+        acc_i = neg32(acc_i);
+    }
+
+    out[0] = acc_r;
+    out[1] = acc_i;
+}
+
+/// 4-lane AVX2+FMA complex double-precision dot product with scalar FMA tail
+/// and BLIS conjugation toggle (`conjy` toggles `conjx` and conjugates result).
+#[inline(never)]
+pub fn zdotv_avx2_opt(
+    xr: &[f64],
+    xi: &[f64],
+    yr: &[f64],
+    yi: &[f64],
+    n: usize,
+    conjx: bool,
+    conjy: bool,
+    out: &mut [f64],
+)
+    requires {
+        (n ≤ length xr.now)
+        × (n ≤ length xi.now)
+        × (n ≤ length yr.now)
+        × (n ≤ length yi.now)
+        × (2 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    if n == 0 {
+        out[0] = 0.0_f64;
+        out[1] = 0.0_f64;
+        return;
+    }
+
+    let conjx_use = if conjy { !conjx } else { conjx };
+    let mut acc_rv = f64x4::splat(0.0_f64);
+    let mut acc_iv = f64x4::splat(0.0_f64);
+    let mut i: usize = 0;
+
+    'vec_loop: while i + 4 <= n {
+        let xrv = load_f64x4(xr, i);
+        let xiv_raw = load_f64x4(xi, i);
+        let xiv = if conjx_use { -xiv_raw } else { xiv_raw };
+        let yrv = load_f64x4(yr, i);
+        let yiv = load_f64x4(yi, i);
+        let (nr, ni) = cmac_fma_f64x4(acc_rv, acc_iv, xrv, xiv, yrv, yiv);
+        acc_rv = nr;
+        acc_iv = ni;
+        i += 4;
+    }
+
+    let ar = acc_rv.to_array();
+    let ai = acc_iv.to_array();
+    let mut acc_r: f64 = add64(add64(ar[0], ar[1]), add64(ar[2], ar[3]));
+    let mut acc_i: f64 = add64(add64(ai[0], ai[1]), add64(ai[2], ai[3]));
+
+    'tail_loop: while i < n {
+        let xi_eff = if conjx_use { neg64(xi[i]) } else { xi[i] };
+        let (nr, ni) = cmac_fma64(acc_r, acc_i, xr[i], xi_eff, yr[i], yi[i]);
+        acc_r = nr;
+        acc_i = ni;
+        i += 1;
+    }
+
+    if conjy {
+        acc_i = neg64(acc_i);
+    }
+
+    out[0] = acc_r;
+    out[1] = acc_i;
+}
+
+#[test]
+fn test_blis_opt_parity()
+    panics_only_if { ⊤ }
+{
+    let xr: [f32; 11] = [1.0, -2.0, 0.5, 3.0, -1.5, 2.5, 0.25, -0.5, 1.5, 2.0, -3.0];
+    let xi: [f32; 11] = [2.0, 1.0, -1.0, 0.5, 2.5, -0.5, 1.0, -1.5, -2.0, 3.0, 1.0];
+    let yr: [f32; 11] = [-1.0, 3.0, 2.0, -0.5, 1.0, 1.5, -2.5, 0.5, 2.0, -1.0, 0.5];
+    let yi: [f32; 11] = [0.5, -1.5, 1.0, 2.5, -2.0, 0.5, 1.5, 2.0, -0.5, 1.5, -2.5];
+    let mut b_out = [0.0_f32; 2];
+    let mut o_out = [0.0_f32; 2];
+
+    // Exact dyadic values: SIMD lanes and sequential order match exactly.
+    cdotv_avx2_opt(&xr, &xi, &yr, &yi, 0, false, false, &mut o_out);
+    assert_eq!(o_out[0], 0.0);
+    assert_eq!(o_out[1], 0.0);
+
+    blis_base::cdotv_seq_base(&xr, &xi, &yr, &yi, 11, false, false, &mut b_out);
+    cdotv_avx2_opt(&xr, &xi, &yr, &yi, 11, false, false, &mut o_out);
+    assert_eq!(b_out[0], o_out[0]);
+    assert_eq!(b_out[1], o_out[1]);
+
+    blis_base::cdotv_seq_base(&xr, &xi, &yr, &yi, 11, true, false, &mut b_out);
+    cdotv_avx2_opt(&xr, &xi, &yr, &yi, 11, true, false, &mut o_out);
+    assert_eq!(b_out[0], o_out[0]);
+    assert_eq!(b_out[1], o_out[1]);
+
+    blis_base::cdotv_seq_base(&xr, &xi, &yr, &yi, 11, false, true, &mut b_out);
+    cdotv_avx2_opt(&xr, &xi, &yr, &yi, 11, false, true, &mut o_out);
+    assert_eq!(b_out[0], o_out[0]);
+    assert_eq!(b_out[1], o_out[1]);
+
+    blis_base::cdotv_seq_base(&xr, &xi, &yr, &yi, 11, true, true, &mut b_out);
+    cdotv_avx2_opt(&xr, &xi, &yr, &yi, 11, true, true, &mut o_out);
+    assert_eq!(b_out[0], o_out[0]);
+    assert_eq!(b_out[1], o_out[1]);
+
+    let dxr: [f64; 7] = [1.0, -2.0, 0.5, 3.0, -1.5, 2.5, 0.25];
+    let dxi: [f64; 7] = [2.0, 1.0, -1.0, 0.5, 2.5, -0.5, 1.0];
+    let dyr: [f64; 7] = [-1.0, 3.0, 2.0, -0.5, 1.0, 1.5, -2.5];
+    let dyi: [f64; 7] = [0.5, -1.5, 1.0, 2.5, -2.0, 0.5, 1.5];
+    let mut db = [0.0_f64; 2];
+    let mut do_ = [0.0_f64; 2];
+
+    blis_base::zdotv_seq_base(&dxr, &dxi, &dyr, &dyi, 7, false, true, &mut db);
+    zdotv_avx2_opt(&dxr, &dxi, &dyr, &dyi, 7, false, true, &mut do_);
+    assert_eq!(db[0], do_[0]);
+    assert_eq!(db[1], do_[1]);
+}
